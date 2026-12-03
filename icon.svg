@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2F6BFF"/>
+      <stop offset="1" stop-color="#1B2A6B"/>
+    </linearGradient>
+    <linearGradient id="hub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF5C8A"/>
+      <stop offset="1" stop-color="#D81B60"/>
+    </linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- macOS-style rounded square -->
+  <rect x="32" y="32" width="448" height="448" rx="100" fill="url(#bg)"/>
+  <!-- links -->
+  <g stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="22" stroke-linecap="round" fill="none">
+    <path d="M176 256 L336 150"/>
+    <path d="M176 256 L336 362"/>
+  </g>
+  <!-- leaf nodes -->
+  <g filter="url(#sh)">
+    <rect x="316" y="110" width="84" height="84" rx="20" fill="#FFFFFF"/>
+    <rect x="316" y="318" width="84" height="84" rx="20" fill="#FFFFFF"/>
+    <!-- hub -->
+    <rect x="124" y="204" width="104" height="104" rx="26" fill="url(#hub)"/>
+  </g>
+  <!-- hex label -->
+  <text x="256" y="446" text-anchor="middle" font-family="SF Mono, Menlo, monospace" font-size="52" font-weight="700" fill="#FFFFFF" fill-opacity="0.92" letter-spacing="6">3C:22:FB</text>
+</svg>

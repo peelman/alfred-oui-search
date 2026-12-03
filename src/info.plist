@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>us.peelman.alfred.oui-search</string>
+	<key>category</key>
+	<string>Tools</string>
+	<key>connections</key>
+	<dict>
+		<key>50B0CD10-4D52-4898-9C05-DD3A34A829C3</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>FEE4BCFA-3A25-45F1-AECE-7F468321ED60</string>
+				<key>modifiers</key>
+				<integer>1048576</integer>
+				<key>modifiersubtext</key>
+				<string>Post to notification</string>
+				<key>vitoclose</key>
+				<true/>
+			</dict>
+			<dict>
+				<key>destinationuid</key>
+				<string>28775935-B206-4F5D-87A8-3E5CABFD1300</string>
+				<key>modifiers</key>
+				<integer>524288</integer>
+				<key>modifiersubtext</key>
+				<string>Copy to Clipboard</string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>Nick Peelman</string>
+	<key>description</key>
+	<string>Look up the vendor behind a MAC address or OUI prefix, offline</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>OUI Search</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>lastpathcomponent</key>
+				<false/>
+				<key>onlyshowifquerypopulated</key>
+				<true/>
+				<key>removeextension</key>
+				<false/>
+				<key>text</key>
+				<string>{query}</string>
+				<key>title</key>
+				<string>OUI Search</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.notification</string>
+			<key>uid</key>
+			<string>FEE4BCFA-3A25-45F1-AECE-7F468321ED60</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>alfredfiltersresults</key>
+				<false/>
+				<key>alfredfiltersresultsmatchmode</key>
+				<integer>0</integer>
+				<key>argumenttreatemptyqueryasnil</key>
+				<false/>
+				<key>argumenttrimmode</key>
+				<integer>0</integer>
+				<key>argumenttype</key>
+				<integer>0</integer>
+				<key>escaping</key>
+				<integer>127</integer>
+				<key>keyword</key>
+				<string>oui</string>
+				<key>queuedelaycustom</key>
+				<integer>3</integer>
+				<key>queuedelayimmediatelyinitially</key>
+				<false/>
+				<key>queuedelaymode</key>
+				<integer>1</integer>
+				<key>queuemode</key>
+				<integer>1</integer>
+				<key>runningsubtext</key>
+				<string>Looking up…</string>
+				<key>script</key>
+				<string>// OUI Search — Alfred Script Filter (osascript -l JavaScript, input as argv)
+// 1. Looks the prefix up in macOS's own IEEE OUI tables (no network, no key).
+// 2. Falls back to api.maclookup.app only when the prefix is not in the local tables.
+ObjC.import('Cocoa');
+
+const DB_DIR = '/System/Library/Frameworks/AudioVideoBridging.framework/Versions/A/Resources/';
+const API    = 'https://api.maclookup.app/v2/macs/';
+
+function out(items) { return JSON.stringify({ items }); }
+function msg(title, subtitle) { return out([{ title, subtitle, valid: false, icon: { path: 'icon.png' } }]); }
+
+function lookupLocal(hex) {
+  // oui.plist holds 24-bit MA-L blocks keyed by 6 hex chars; oui36.plist holds 36-bit MA-S blocks keyed by 9.
+  const tables = [['oui36.plist', 9, 'MA-S'], ['oui.plist', 6, 'MA-L']];
+  for (const [file, len, block] of tables) {
+    if (hex.length &lt; len) continue;
+    const dict = $.NSDictionary.dictionaryWithContentsOfFile(DB_DIR + file);
+    if (dict.isNil()) continue;
+    const v = dict.objectForKey(hex.slice(0, len));
+    if (!v.isNil()) return { company: v.js, oui: hex.slice(0, len), block, source: 'macOS OUI table' };
+  }
+  return null;
+}
+
+function lookupRemote(hex) {
+  const req = $.NSMutableURLRequest.alloc.initWithURLCachePolicyTimeoutInterval($.NSURL.URLWithString(API + hex), 0, 8);
+  const resp = Ref(), err = Ref();
+  const data = $.NSURLConnection.sendSynchronousRequestReturningResponseError(req, resp, err);
+  if (data.isNil()) return { error: 'Could not reach api.maclookup.app' };
+  let j;
+  try { j = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js); }
+  catch (e) { return { error: 'Unexpected reply from api.maclookup.app' }; }
+  if (!j.success) return { error: j.error || 'api.maclookup.app returned an error' };
+  if (!j.found)   return null;
+  return { company: j.company, oui: j.macPrefix, block: j.blockType, country: j.country, source: 'api.maclookup.app' };
+}
+
+function run(argv) {
+  const hex = (argv[0] || '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+  if (hex.length &lt; 6) return msg('Keep typing…', 'Enter at least the first 6 hex digits of a MAC address');
+
+  // Second hex digit of the first octet carries the IEEE flag bits:
+  // bit 1 (values 2,6,A,E) = locally administered (randomised / private MAC); bit 0 (odd) = multicast.
+  const d = hex[1];
+  const local = '26AE'.includes(d);
+  const multicast = '13579BDF'.includes(d);
+
+  let r = lookupLocal(hex);
+  if (!r &amp;&amp; !local) r = lookupRemote(hex);
+  if (r &amp;&amp; r.error) return msg('Lookup failed', r.error);
+  if (!r) {
+    if (local) return msg('Randomised / locally administered address', hex.slice(0, 6) + ' is not a vendor OUI (private Wi-Fi address or VM)');
+    return msg('No results', hex.slice(0, 6) + ' is not a registered OUI');
+  }
+
+  const flags = [r.block, r.country, multicast ? 'multicast' : null, r.source].filter(Boolean).join(' · ');
+  return out([{
+    uid: r.oui,
+    title: r.company,
+    subtitle: r.oui + ' · ' + flags,
+    arg: r.company,
+    text: { copy: r.company, largetype: r.company + '\n' + r.oui },
+    mods: {
+      cmd: { arg: r.oui, subtitle: 'Copy OUI ' + r.oui },
+      alt: { arg: 'https://api.maclookup.app/v2/macs/' + r.oui, subtitle: 'Copy lookup URL' }
+    },
+    quicklookurl: 'https://maclookup.app/search/result?mac=' + r.oui,
+    icon: { path: 'icon.png' }
+  }]);
+}
+</string>
+				<key>scriptargtype</key>
+				<integer>1</integer>
+				<key>scriptfile</key>
+				<string></string>
+				<key>subtext</key>
+				<string>Look up the vendor for a MAC address or OUI prefix</string>
+				<key>title</key>
+				<string>OUI Lookup</string>
+				<key>type</key>
+				<integer>7</integer>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.scriptfilter</string>
+			<key>uid</key>
+			<string>50B0CD10-4D52-4898-9C05-DD3A34A829C3</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>autopaste</key>
+				<false/>
+				<key>clipboardtext</key>
+				<string>{query}</string>
+				<key>ignoredynamicplaceholders</key>
+				<false/>
+				<key>transient</key>
+				<false/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.output.clipboard</string>
+			<key>uid</key>
+			<string>28775935-B206-4F5D-87A8-3E5CABFD1300</string>
+			<key>version</key>
+			<integer>3</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>OUI Search
+
+Type  oui &lt;mac or prefix&gt;  to find the vendor that owns a MAC address block.
+Separators (: - .) and case are ignored; 6 hex digits is enough.
+
+Lookups use the IEEE OUI tables that ship with macOS (24-bit MA-L and 36-bit MA-S), so there is no network
+traffic, no API key and no rate limit. Only if a prefix is missing from those tables does it fall back to
+https://api.maclookup.app (keyless). Randomised / locally administered addresses are recognised and never sent out.
+
+Enter      copy vendor name (also shown as a notification)
+Cmd+Enter  copy the OUI itself
+Alt+Enter  copy the lookup URL
+Cmd+L      large type
+</string>
+	<key>uidata</key>
+	<dict>
+		<key>28775935-B206-4F5D-87A8-3E5CABFD1300</key>
+		<dict>
+			<key>xpos</key>
+			<real>510.0</real>
+			<key>ypos</key>
+			<real>280.0</real>
+		</dict>
+		<key>50B0CD10-4D52-4898-9C05-DD3A34A829C3</key>
+		<dict>
+			<key>xpos</key>
+			<real>110.0</real>
+			<key>ypos</key>
+			<real>130.0</real>
+		</dict>
+		<key>FEE4BCFA-3A25-45F1-AECE-7F468321ED60</key>
+		<dict>
+			<key>xpos</key>
+			<real>520.0</real>
+			<key>ypos</key>
+			<real>50.0</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array/>
+	<key>version</key>
+	<string>2.0</string>
+	<key>webaddress</key>
+	<string>https://github.com/peelman/alfred-oui-search</string>
+</dict>
+</plist>
